@@ -1,0 +1,26 @@
+# Large databases
+daq_logs.db
+daq_logs.db.bak
+*.db
+*.db.bak
+
+# Raw log files (11 GB, 74k+ files)
+daq_logs/
+
+# Operational logs
+sync.log
+sync_logs/
+
+# Generated daily reports
+daily_updates/
+
+# Temporary editor files
+*.swp
+*.log#
+*~
+
+# Local workspace settings
+.claude/
+
+# MCP configuration (local tool config)
+.mcp.json
