@@ -24,3 +24,6 @@ daily_updates/
 
 # MCP configuration (local tool config)
 .mcp.json
+
+# Deployment-specific config (env.local pattern)
+env.local

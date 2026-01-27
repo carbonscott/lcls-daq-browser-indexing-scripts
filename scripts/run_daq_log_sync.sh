@@ -47,12 +47,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Configuration - paths derived from script location
+# Configuration - source env.sh for paths (supports env.local overrides)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_DIR="$(dirname "$SCRIPT_DIR")"
-OUTPUT_BASE="${APP_DIR}/daq_logs"
-DB_PATH="${APP_DIR}/daq_logs.db"
-LOG_DIR="${APP_DIR}/sync_logs"
+source "$SCRIPT_DIR/env.sh"
+OUTPUT_BASE="${DAQ_LOGS_DATA_DIR}/daq_logs"
+DB_PATH="${DAQ_LOGS_DATA_DIR}/daq_logs.db"
+LOG_DIR="${DAQ_LOGS_DATA_DIR}/sync_logs"
 LOCK_FILE="/tmp/daq_log_sync.lock"
 HUTCHES=("tmo" "mfx" "cxi" "rix" "xcs" "xpp")
 

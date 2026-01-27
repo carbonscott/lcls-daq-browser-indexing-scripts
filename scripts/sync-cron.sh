@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/env.sh"
 CRON_NODE="${CRON_NODE:-sdfcron001}"
 CRON_SCHEDULE="${CRON_SCHEDULE:-*/5 * * * *}"
 SYNC_CONCURRENCY="${SYNC_CONCURRENCY:-2}"
-CRON_LOG="${CRON_LOG:-$DAQ_SYNC_APP_DIR/sync.log}"
+CRON_LOG="${CRON_LOG:-$DAQ_LOGS_DATA_DIR/sync.log}"
 CRON_MARKER="run_daq_log_sync.sh"
 
 usage() {

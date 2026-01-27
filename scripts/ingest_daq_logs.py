@@ -759,74 +759,80 @@ def ingest_file(conn: sqlite3.Connection, file_path: str, month: int, year: int,
     # Get file size
     file_size = os.path.getsize(file_path)
 
-    # Insert log file record
-    cursor = conn.execute("""
-        INSERT INTO log_files (
-            filename, hutch, start_timestamp_utc, host, component,
-            slurm_job_id, platform, cmdline, conda_prefix,
-            testreldir, submoduledir, git_describe,
-            file_path, file_size_bytes, line_count,
-            has_errors, error_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        filename,
-        hutch,
-        file_info['start_timestamp_utc'],
-        file_info['host'],
-        file_info['component'],
-        header.get('slurm_job_id'),
-        header.get('platform'),
-        header.get('cmdline'),
-        header.get('conda_prefix'),
-        header.get('testreldir'),
-        header.get('submoduledir'),
-        header.get('git_describe'),
-        file_path,
-        file_size,
-        line_count,
-        len(errors) > 0,
-        len(errors),
-    ))
+    # Insert log file and errors atomically (rollback on any error)
+    try:
+        # Insert log file record
+        cursor = conn.execute("""
+            INSERT INTO log_files (
+                filename, hutch, start_timestamp_utc, host, component,
+                slurm_job_id, platform, cmdline, conda_prefix,
+                testreldir, submoduledir, git_describe,
+                file_path, file_size_bytes, line_count,
+                has_errors, error_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            filename,
+            hutch,
+            file_info['start_timestamp_utc'],
+            file_info['host'],
+            file_info['component'],
+            header.get('slurm_job_id'),
+            header.get('platform'),
+            header.get('cmdline'),
+            header.get('conda_prefix'),
+            header.get('testreldir'),
+            header.get('submoduledir'),
+            header.get('git_describe'),
+            file_path,
+            file_size,
+            line_count,
+            len(errors) > 0,
+            len(errors),
+        ))
 
-    log_file_id = cursor.lastrowid
+        log_file_id = cursor.lastrowid
 
-    # Batch insert all error records at once
-    if errors:
-        error_tuples = [
-            (
-                log_file_id,
-                error['line_number'],
-                error['timestamp_utc'],
-                error['log_level'],
-                error['error_type'],
-                error['message'],
-                error['context_before'],
-                error['context_after'],
-                error.get('pulse_id'),
-                error.get('epoch_sec'),
-                error.get('epoch_nsec'),
-                error.get('teb_id'),
-                error.get('meb_id'),
-                error.get('drp_id'),
-                error.get('missing_source'),
-                error.get('missing_source_id'),
-                error.get('failed_resource_type'),
-                error.get('failed_resource_id'),
-                error.get('event_type'),
-            )
-            for error in errors
-        ]
-        conn.executemany("""
-            INSERT INTO log_errors (
-                log_file_id, line_number, timestamp_utc, log_level,
-                error_type, message, context_before, context_after,
-                pulse_id, epoch_sec, epoch_nsec, teb_id, meb_id, drp_id,
-                missing_source, missing_source_id, failed_resource_type,
-                failed_resource_id, event_type
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, error_tuples)
+        # Batch insert all error records at once
+        if errors:
+            error_tuples = [
+                (
+                    log_file_id,
+                    error['line_number'],
+                    error['timestamp_utc'],
+                    error['log_level'],
+                    error['error_type'],
+                    error['message'],
+                    error['context_before'],
+                    error['context_after'],
+                    error.get('pulse_id'),
+                    error.get('epoch_sec'),
+                    error.get('epoch_nsec'),
+                    error.get('teb_id'),
+                    error.get('meb_id'),
+                    error.get('drp_id'),
+                    error.get('missing_source'),
+                    error.get('missing_source_id'),
+                    error.get('failed_resource_type'),
+                    error.get('failed_resource_id'),
+                    error.get('event_type'),
+                )
+                for error in errors
+            ]
+            conn.executemany("""
+                INSERT INTO log_errors (
+                    log_file_id, line_number, timestamp_utc, log_level,
+                    error_type, message, context_before, context_after,
+                    pulse_id, epoch_sec, epoch_nsec, teb_id, meb_id, drp_id,
+                    missing_source, missing_source_id, failed_resource_type,
+                    failed_resource_id, event_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, error_tuples)
 
-    return (True, len(errors))
+        return (True, len(errors))
+    except Exception as e:
+        conn.rollback()
+        print(f"  Error ingesting {filename}: {e}")
+        return (False, 0)
 
 
 def ingest_files(conn: sqlite3.Connection, file_paths: list,
@@ -964,50 +970,64 @@ Examples:
     print(f"  Month: {month}")
     print()
 
-    # Initialize database
+    # Initialize database and run ingestion with proper cleanup
     print(f"Initializing database: {args.db}")
-    conn = init_database(args.db, cache_mb=args.cache_mb)
+    conn = None
+    try:
+        conn = init_database(args.db, cache_mb=args.cache_mb)
 
-    # Ingest files
-    print(f"Settings: commit_interval={args.commit_interval}, "
-          f"cache_mb={args.cache_mb}, progress_interval={args.progress_interval}")
-    start_time = time.time()
+        # Ingest files
+        print(f"Settings: commit_interval={args.commit_interval}, "
+              f"cache_mb={args.cache_mb}, progress_interval={args.progress_interval}")
+        start_time = time.time()
 
-    stats = ingest_files(
-        conn, args.log_files, year, month, hutch,
-        commit_interval=args.commit_interval,
-        progress_interval=args.progress_interval
-    )
+        stats = ingest_files(
+            conn, args.log_files, year, month, hutch,
+            commit_interval=args.commit_interval,
+            progress_interval=args.progress_interval
+        )
 
-    duration = time.time() - start_time
+        duration = time.time() - start_time
 
-    # Record ingestion run
-    conn.execute("""
-        INSERT INTO ingestion_runs (
-            source_path, files_processed, files_skipped,
-            errors_found, duration_seconds, status
-        ) VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        f"{len(args.log_files)} files from command line",
-        stats['files_processed'],
-        stats['files_skipped'],
-        stats['errors_found'],
-        duration,
-        'success',
-    ))
-    conn.commit()
+        # Record ingestion run
+        conn.execute("""
+            INSERT INTO ingestion_runs (
+                source_path, files_processed, files_skipped,
+                errors_found, duration_seconds, status
+            ) VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            f"{len(args.log_files)} files from command line",
+            stats['files_processed'],
+            stats['files_skipped'],
+            stats['errors_found'],
+            duration,
+            'success',
+        ))
+        conn.commit()
 
-    # Checkpoint WAL to merge writes into main database
-    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        print(f"\nIngestion complete!")
+        print(f"  Files processed: {stats['files_processed']}")
+        print(f"  Files skipped:   {stats['files_skipped']}")
+        print(f"  Errors found:    {stats['errors_found']}")
+        print(f"  Duration:        {duration:.1f} seconds")
 
-    print(f"\nIngestion complete!")
-    print(f"  Files processed: {stats['files_processed']}")
-    print(f"  Files skipped:   {stats['files_skipped']}")
-    print(f"  Errors found:    {stats['errors_found']}")
-    print(f"  Duration:        {duration:.1f} seconds")
-
-    conn.close()
-    return 0
+        return 0
+    except Exception as e:
+        print(f"\nError during ingestion: {e}")
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return 1
+    finally:
+        if conn:
+            # Always checkpoint WAL and close connection, even on error
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except Exception:
+                pass
+            conn.close()
 
 
 if __name__ == '__main__':
