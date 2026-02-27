@@ -17,17 +17,6 @@
 # Cron entry (every 5 minutes):
 #   */5 * * * * /path/to/run_daq_log_sync.sh >> /path/to/sync.log 2>&1
 
-# Initialize conda BEFORE strict mode (conda uses unset variables)
-# Requires CONDA_EXE to be set (run 'conda init' first)
-# Override conda env with SYNC_CONDA_ENV environment variable
-if [[ -n "${CONDA_EXE:-}" ]]; then
-    eval "$("${CONDA_EXE}" shell.bash hook)"
-    conda activate "${SYNC_CONDA_ENV:-pytorch-2.6}"
-else
-    echo "Error: CONDA_EXE not set. Run 'conda init' first." >&2
-    exit 1
-fi
-
 set -euo pipefail
 
 # Default options
@@ -50,6 +39,7 @@ done
 # Configuration - source env.sh for paths (supports env.local overrides)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
+PYTHON="$DAQ_LOGS_PYTHON"
 OUTPUT_BASE="${DAQ_LOGS_DATA_DIR}/daq_logs"
 DB_PATH="${DAQ_LOGS_DATA_DIR}/daq_logs.db"
 LOG_DIR="${DAQ_LOGS_DATA_DIR}/sync_logs"
@@ -99,7 +89,7 @@ sync_month() {
         # Ingest if files exist
         if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
             log "  Ingesting $hutch/$month..."
-            if ! python3 "$SCRIPT_DIR/ingest_daq_logs.py" \
+            if ! "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
                 "${output_dir}"/*.log \
                 --db "$DB_PATH" 2>&1; then
                 log "  Warning: ingest failed for $hutch/$month"
@@ -128,7 +118,7 @@ sync_hutch() {
 
         # Ingest (if files exist)
         if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
-            python3 "$SCRIPT_DIR/ingest_daq_logs.py" \
+            "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
                 "${output_dir}"/*.log \
                 --db "$DB_PATH" || true
         fi

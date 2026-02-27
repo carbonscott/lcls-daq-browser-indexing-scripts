@@ -30,11 +30,11 @@ import os
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-import pytz
+from zoneinfo import ZoneInfo
 
 
 # =============================================================================
@@ -110,7 +110,7 @@ CASCADE_PATTERNS = {
 KNOWN_HUTCHES = ['tmo', 'rix', 'xpp', 'xcs', 'mfx', 'cxi']
 
 # Pacific timezone for converting log timestamps to UTC
-PACIFIC_TZ = pytz.timezone('America/Los_Angeles')
+PACIFIC_TZ = ZoneInfo('America/Los_Angeles')
 
 
 def pacific_to_utc(date_str: str, time_str: str) -> str:
@@ -125,8 +125,8 @@ def pacific_to_utc(date_str: str, time_str: str) -> str:
         UTC datetime as ISO format string (YYYY-MM-DD HH:MM:SS)
     """
     naive_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M:%S")
-    pacific_dt = PACIFIC_TZ.localize(naive_dt)
-    utc_dt = pacific_dt.astimezone(pytz.UTC)
+    pacific_dt = naive_dt.replace(tzinfo=PACIFIC_TZ)
+    utc_dt = pacific_dt.astimezone(timezone.utc)
     return utc_dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -149,8 +149,8 @@ def parse_log_timestamp_to_utc(timestamp_str: str) -> Optional[str]:
         # Remove milliseconds if present
         clean_ts = timestamp_str.split(',')[0]
         naive_dt = datetime.strptime(clean_ts, "%Y-%m-%d %H:%M:%S")
-        pacific_dt = PACIFIC_TZ.localize(naive_dt)
-        utc_dt = pacific_dt.astimezone(pytz.UTC)
+        pacific_dt = naive_dt.replace(tzinfo=PACIFIC_TZ)
+        utc_dt = pacific_dt.astimezone(timezone.utc)
         return utc_dt.strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
         pass
@@ -158,8 +158,8 @@ def parse_log_timestamp_to_utc(timestamp_str: str) -> Optional[str]:
     # Try human readable: Wed Oct  1 01:13:44 2025
     try:
         naive_dt = datetime.strptime(timestamp_str, "%a %b %d %H:%M:%S %Y")
-        pacific_dt = PACIFIC_TZ.localize(naive_dt)
-        utc_dt = pacific_dt.astimezone(pytz.UTC)
+        pacific_dt = naive_dt.replace(tzinfo=PACIFIC_TZ)
+        utc_dt = pacific_dt.astimezone(timezone.utc)
         return utc_dt.strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
         pass
@@ -167,8 +167,8 @@ def parse_log_timestamp_to_utc(timestamp_str: str) -> Optional[str]:
     # Try with single-digit day: Wed Oct  1 01:13:44 2025 (extra space)
     try:
         naive_dt = datetime.strptime(timestamp_str, "%a %b  %d %H:%M:%S %Y")
-        pacific_dt = PACIFIC_TZ.localize(naive_dt)
-        utc_dt = pacific_dt.astimezone(pytz.UTC)
+        pacific_dt = naive_dt.replace(tzinfo=PACIFIC_TZ)
+        utc_dt = pacific_dt.astimezone(timezone.utc)
         return utc_dt.strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
         pass
@@ -255,7 +255,7 @@ def extract_cascade_fields(message: str, context_before: str, context_after: str
                 # Convert to epoch seconds
                 try:
                     dt = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
-                    fields['epoch_sec'] = int(dt.replace(tzinfo=pytz.UTC).timestamp())
+                    fields['epoch_sec'] = int(dt.replace(tzinfo=timezone.utc).timestamp())
                 except ValueError:
                     pass
 
