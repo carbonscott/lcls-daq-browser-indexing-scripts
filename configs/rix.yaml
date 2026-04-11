@@ -1,0 +1,6 @@
+hutch: rix
+sources:
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~rixopr/{year}/{month}/"

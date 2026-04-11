@@ -11,6 +11,9 @@ export DAQ_LOGS_PROJECT_DIR="$(dirname "$DAQ_LOGS_APP_DIR")"
 # Default data directory (same as project root — matches dev layout)
 export DAQ_LOGS_DATA_DIR="$DAQ_LOGS_PROJECT_DIR"
 
+# Hutch configs directory
+export DAQ_LOGS_CONFIGS_DIR="${DAQ_LOGS_PROJECT_DIR}/configs"
+
 # Shared uv
 export PATH="/sdf/group/lcls/ds/dm/apps/dev/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR="/sdf/group/lcls/ds/dm/apps/dev/python"

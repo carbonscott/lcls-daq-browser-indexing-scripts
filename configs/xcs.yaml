@@ -1,0 +1,6 @@
+hutch: xcs
+sources:
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~xcsopr/{year}/{month}/"

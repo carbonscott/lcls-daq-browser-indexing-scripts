@@ -1,0 +1,6 @@
+hutch: mfx
+sources:
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~mfxopr/{year}/{month}/"

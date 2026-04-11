@@ -4,8 +4,8 @@
 #
 # This script is designed to be run by cron every 5 minutes. It:
 # 1. Determines the current year/month dynamically
-# 2. Pulls logs from all hutches for the current month
-# 3. Ingests pulled logs into the SQLite database
+# 2. Reads per-hutch YAML configs from configs/ directory
+# 3. For each config, ingests from all configured sources (local + remote)
 # 4. Handles month boundaries (first 5 days: also pull previous month)
 #
 # Usage:
@@ -41,11 +41,10 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 PYTHON="$DAQ_LOGS_PYTHON"
-OUTPUT_BASE="${DAQ_LOGS_DATA_DIR}/daq_logs"
 DB_PATH="${DAQ_LOGS_DATA_DIR}/daq_logs.db"
 LOG_DIR="${DAQ_LOGS_DATA_DIR}/sync_logs"
 LOCK_FILE="/tmp/daq_log_sync.lock"
-HUTCHES=("tmo" "mfx" "cxi" "rix" "xcs" "xpp")
+CONFIGS_DIR="${DAQ_LOGS_CONFIGS_DIR:-${DAQ_LOGS_PROJECT_DIR}/configs}"
 
 # Logging helper
 log() {
@@ -86,65 +85,54 @@ DAY=$(date +%-d)
 
 log "Date: $YEAR-$(printf '%02d' $MONTH)-$(printf '%02d' $DAY)"
 
-# Function to sync a specific month for all hutches
+# Ingest a single hutch config for a given month
+sync_hutch_config() {
+    local config_file=$1
+    local year=$2
+    local month=$3
+    local hutch_name
+    hutch_name=$(basename "$config_file" .yaml)
+
+    log "  Processing $hutch_name (year=$year, month=$month)..."
+    if ! "$PYTHON" "$SCRIPT_DIR/ingest_hutch.py" \
+        "$config_file" \
+        --db "$DB_PATH" \
+        --year "$year" \
+        --month "$month" 2>&1; then
+        log "  Warning: ingest failed for $hutch_name"
+    fi
+}
+
+# Sync a specific month for all hutch configs
 sync_month() {
     local year=$1
     local month=$2
 
-    log "Syncing year=$year month=$month for all hutches"
+    log "Syncing year=$year month=$month for all hutch configs"
 
-    for hutch in "${HUTCHES[@]}"; do
-        output_dir="${OUTPUT_BASE}/${hutch}/${month}"
-
-        # Pull logs (creates output_dir if needed)
-        log "  Pulling $hutch/$month..."
-        if ! "$SCRIPT_DIR/pull_daq_logs.sh" \
-            --hutch "$hutch" \
-            --month "$month" \
-            --year "$year" \
-            --output "$output_dir" 2>&1; then
-            log "  Warning: pull failed for $hutch/$month"
-            continue
-        fi
-
-        # Ingest if files exist
-        if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
-            log "  Ingesting $hutch/$month..."
-            if ! "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
-                "${output_dir}"/*.log \
-                --db "$DB_PATH" 2>&1; then
-                log "  Warning: ingest failed for $hutch/$month"
-            fi
-        else
-            log "  No log files found for $hutch/$month"
-        fi
+    for config_file in "$CONFIGS_DIR"/*.yaml; do
+        [[ -f "$config_file" ]] || continue
+        sync_hutch_config "$config_file" "$year" "$month"
     done
 }
 
-# Sync a single hutch/month: pull then ingest (for pipeline mode)
-sync_hutch() {
-    local hutch=$1
+# Sync a single hutch config (for concurrent mode)
+sync_hutch_concurrent() {
+    local config_file=$1
     local year=$2
     local month=$3
     local log_file=$4
-    local output_dir="${OUTPUT_BASE}/${hutch}/${month}"
+    local hutch_name
+    hutch_name=$(basename "$config_file" .yaml)
 
     {
-        # Pull
-        "$SCRIPT_DIR/pull_daq_logs.sh" \
-            --hutch "$hutch" \
-            --month "$month" \
+        "$PYTHON" "$SCRIPT_DIR/ingest_hutch.py" \
+            "$config_file" \
+            --db "$DB_PATH" \
             --year "$year" \
-            --output "$output_dir" || true
+            --month "$month" || true
 
-        # Ingest (if files exist)
-        if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
-            "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
-                "${output_dir}"/*.log \
-                --db "$DB_PATH" || true
-        fi
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Completed $hutch/$year/$month"
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Completed $hutch_name/$year/$month"
     } >> "$log_file" 2>&1
 }
 
@@ -183,13 +171,15 @@ else
     mkdir -p "$LOG_DIR"
 
     # Run with concurrency limit
-    log "Syncing all hutches (concurrency=$CONCURRENCY)..."
+    log "Syncing all hutch configs (concurrency=$CONCURRENCY)..."
     job_count=0
     for target in "${SYNC_TARGETS[@]}"; do
         year="${target%/*}"
         month="${target#*/}"
-        for hutch in "${HUTCHES[@]}"; do
-            sync_hutch "$hutch" "$year" "$month" "${LOG_DIR}/${hutch}_${year}_${month}.log" &
+        for config_file in "$CONFIGS_DIR"/*.yaml; do
+            [[ -f "$config_file" ]] || continue
+            hutch_name=$(basename "$config_file" .yaml)
+            sync_hutch_concurrent "$config_file" "$year" "$month" "${LOG_DIR}/${hutch_name}_${year}_${month}.log" &
             ((++job_count))
 
             # If at limit, wait for one job to finish

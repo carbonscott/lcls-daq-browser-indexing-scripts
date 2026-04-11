@@ -1,0 +1,6 @@
+hutch: tmo
+sources:
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~tmoopr/{year}/{month}/"

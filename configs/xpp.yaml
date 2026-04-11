@@ -1,0 +1,9 @@
+hutch: xpp
+sources:
+  - name: s3df
+    type: local
+    path: /sdf/home/x/xppopr/daq/logs/{year}/{month}/
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~xppopr/{year}/{month}/"

@@ -1,0 +1,6 @@
+hutch: cxi
+sources:
+  - name: psdev
+    type: remote
+    host: psdev
+    path: "~cxiopr/{year}/{month}/"
