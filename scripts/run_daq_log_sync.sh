@@ -18,6 +18,7 @@
 #   */5 * * * * /path/to/run_daq_log_sync.sh >> /path/to/sync.log 2>&1
 
 set -euo pipefail
+umask 027
 
 # Default options
 CONCURRENCY=1
@@ -51,12 +52,32 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
+# Kerberos authentication (needed for rsync to psdev)
+ensure_kerberos() {
+    if klist -s 2>/dev/null; then
+        log "Kerberos ticket valid"
+        return 0
+    fi
+
+    if [[ -n "${KRB5_PASSWORD_FILE:-}" ]] && [[ -f "$KRB5_PASSWORD_FILE" ]]; then
+        log "Initializing Kerberos from password file..."
+        kinit "$KRB5_PRINCIPAL" < "$KRB5_PASSWORD_FILE"
+        log "Kerberos ticket obtained for $KRB5_PRINCIPAL"
+        return 0
+    fi
+
+    log "ERROR: No valid Kerberos ticket and no password file configured"
+    return 1
+}
+
 # File locking to prevent concurrent runs
 exec 200>"$LOCK_FILE"
 if ! flock -n 200; then
     log "Another sync is running, exiting"
     exit 0
 fi
+
+ensure_kerberos || exit 1
 
 # Dynamic date calculation (from system clock)
 YEAR=$(date +%Y)

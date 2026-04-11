@@ -16,6 +16,13 @@ export PATH="/sdf/group/lcls/ds/dm/apps/dev/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR="/sdf/group/lcls/ds/dm/apps/dev/python"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-/tmp/uv-cache-$USER}"
 
+# Kerberos authentication (override in env.local for deployments)
+export KRB5_PASSWORD_FILE="${KRB5_PASSWORD_FILE:-}"
+export KRB5_PRINCIPAL="${KRB5_PRINCIPAL:-cwang31@SLAC.STANFORD.EDU}"
+
+# psdev SSH password file for sshpass (override in env.local for deployments)
+export PSDEV_PASSWORD_FILE="${PSDEV_PASSWORD_FILE:-}"
+
 # Source local overrides if present (e.g., DAQ_LOGS_DATA_DIR for deployments)
 if [[ -f "$DAQ_LOGS_APP_DIR/env.local" ]]; then
     source "$DAQ_LOGS_APP_DIR/env.local"

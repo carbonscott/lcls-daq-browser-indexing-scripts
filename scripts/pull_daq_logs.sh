@@ -207,7 +207,11 @@ main() {
 
     # Run rsync and capture exit code
     set +e
-    rsync -avz --ignore-existing "${HOST}:${REMOTE_PATH}" "${OUTPUT}/"
+    if [[ -n "${PSDEV_PASSWORD_FILE:-}" ]] && [[ -f "$PSDEV_PASSWORD_FILE" ]]; then
+        sshpass -f "$PSDEV_PASSWORD_FILE" rsync -avz --ignore-existing "${HOST}:${REMOTE_PATH}" "${OUTPUT}/"
+    else
+        rsync -avz --ignore-existing "${HOST}:${REMOTE_PATH}" "${OUTPUT}/"
+    fi
     RSYNC_EXIT=$?
     set -e
 

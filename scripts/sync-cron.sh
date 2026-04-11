@@ -12,6 +12,7 @@
 #   --concurrency N   Max parallel jobs (default: 1)
 
 set -euo pipefail
+umask 027
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -73,6 +74,15 @@ cmd_status() {
         ssh "$CRON_NODE" "crontab -l" | grep "$CRON_MARKER"
     else
         echo "Cron: DISABLED"
+    fi
+
+    echo ""
+    echo "=== Kerberos Status ==="
+    if klist -s 2>/dev/null; then
+        echo "Ticket: VALID"
+        klist 2>/dev/null | head -5
+    else
+        echo "Ticket: EXPIRED or MISSING"
     fi
 
     echo ""
