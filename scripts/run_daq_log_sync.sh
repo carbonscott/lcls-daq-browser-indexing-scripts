@@ -17,18 +17,8 @@
 # Cron entry (every 5 minutes):
 #   */5 * * * * /path/to/run_daq_log_sync.sh >> /path/to/sync.log 2>&1
 
-# Initialize conda BEFORE strict mode (conda uses unset variables)
-# Requires CONDA_EXE to be set (run 'conda init' first)
-# Override conda env with SYNC_CONDA_ENV environment variable
-if [[ -n "${CONDA_EXE:-}" ]]; then
-    eval "$("${CONDA_EXE}" shell.bash hook)"
-    conda activate "${SYNC_CONDA_ENV:-pytorch-2.6}"
-else
-    echo "Error: CONDA_EXE not set. Run 'conda init' first." >&2
-    exit 1
-fi
-
 set -euo pipefail
+umask 027
 
 # Default options
 CONCURRENCY=1
@@ -50,6 +40,7 @@ done
 # Configuration - source env.sh for paths (supports env.local overrides)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
+PYTHON="$DAQ_LOGS_PYTHON"
 OUTPUT_BASE="${DAQ_LOGS_DATA_DIR}/daq_logs"
 DB_PATH="${DAQ_LOGS_DATA_DIR}/daq_logs.db"
 LOG_DIR="${DAQ_LOGS_DATA_DIR}/sync_logs"
@@ -61,12 +52,32 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
 }
 
+# Kerberos authentication (needed for rsync to psdev)
+ensure_kerberos() {
+    if klist -s 2>/dev/null; then
+        log "Kerberos ticket valid"
+        return 0
+    fi
+
+    if [[ -n "${KRB5_PASSWORD_FILE:-}" ]] && [[ -f "$KRB5_PASSWORD_FILE" ]]; then
+        log "Initializing Kerberos from password file..."
+        kinit "$KRB5_PRINCIPAL" < "$KRB5_PASSWORD_FILE"
+        log "Kerberos ticket obtained for $KRB5_PRINCIPAL"
+        return 0
+    fi
+
+    log "ERROR: No valid Kerberos ticket and no password file configured"
+    return 1
+}
+
 # File locking to prevent concurrent runs
 exec 200>"$LOCK_FILE"
 if ! flock -n 200; then
     log "Another sync is running, exiting"
     exit 0
 fi
+
+ensure_kerberos || exit 1
 
 # Dynamic date calculation (from system clock)
 YEAR=$(date +%Y)
@@ -99,7 +110,7 @@ sync_month() {
         # Ingest if files exist
         if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
             log "  Ingesting $hutch/$month..."
-            if ! python3 "$SCRIPT_DIR/ingest_daq_logs.py" \
+            if ! "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
                 "${output_dir}"/*.log \
                 --db "$DB_PATH" 2>&1; then
                 log "  Warning: ingest failed for $hutch/$month"
@@ -128,7 +139,7 @@ sync_hutch() {
 
         # Ingest (if files exist)
         if compgen -G "${output_dir}/*.log" > /dev/null 2>&1; then
-            python3 "$SCRIPT_DIR/ingest_daq_logs.py" \
+            "$PYTHON" "$SCRIPT_DIR/ingest_daq_logs.py" \
                 "${output_dir}"/*.log \
                 --db "$DB_PATH" || true
         fi

@@ -27,3 +27,8 @@ daily_updates/
 
 # Deployment-specific config (env.local pattern)
 env.local
+
+# Python / uv
+.venv/
+*.egg-info/
+__pycache__/

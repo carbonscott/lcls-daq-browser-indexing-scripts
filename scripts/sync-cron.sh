@@ -12,6 +12,7 @@
 #   --concurrency N   Max parallel jobs (default: 1)
 
 set -euo pipefail
+umask 027
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -43,8 +44,6 @@ Test options:
   --concurrency N     Parallel sync jobs (default: 1)
 
 Environment variables (set in env.sh or export before running):
-  CONDA_EXE           Path to conda executable
-  SYNC_CONDA_ENV      Conda environment to activate
   CRON_NODE           Cron node (default: sdfcron001)
   CRON_SCHEDULE       Cron schedule (default: */5 * * * *)
   SYNC_CONCURRENCY    Parallel sync jobs (default: 2)
@@ -78,9 +77,17 @@ cmd_status() {
     fi
 
     echo ""
+    echo "=== Kerberos Status ==="
+    if klist -s 2>/dev/null; then
+        echo "Ticket: VALID"
+        klist 2>/dev/null | head -5
+    else
+        echo "Ticket: EXPIRED or MISSING"
+    fi
+
+    echo ""
     echo "=== Environment ==="
-    echo "CONDA_EXE: $CONDA_EXE"
-    echo "SYNC_CONDA_ENV: $SYNC_CONDA_ENV"
+    echo "Python: $DAQ_LOGS_PYTHON"
 
     echo ""
     echo "=== Recent Log Entries ==="
@@ -113,14 +120,13 @@ cmd_enable() {
         esac
     done
 
-    # Build cron entry with env vars inline (cron runs in minimal environment)
-    local cron_entry="$schedule CONDA_EXE=$CONDA_EXE SYNC_CONDA_ENV=$SYNC_CONDA_ENV $SCRIPT_DIR/run_daq_log_sync.sh --concurrency $concurrency >> $CRON_LOG 2>&1"
+    # Build cron entry (env.sh handles Python path setup)
+    local cron_entry="$schedule $SCRIPT_DIR/run_daq_log_sync.sh --concurrency $concurrency >> $CRON_LOG 2>&1"
 
     echo "Enabling cron on $CRON_NODE..."
     echo "Schedule: $schedule"
     echo "Concurrency: $concurrency"
-    echo "CONDA_EXE: $CONDA_EXE"
-    echo "SYNC_CONDA_ENV: $SYNC_CONDA_ENV"
+    echo "Python: $DAQ_LOGS_PYTHON"
     echo ""
     echo "Entry: $cron_entry"
 
@@ -154,17 +160,10 @@ cmd_disable() {
 cmd_test() {
     echo "Running local test (no cron)..."
     echo "Using separate lock file to avoid interfering with cron jobs"
+    echo "Python: $DAQ_LOGS_PYTHON"
     echo ""
 
-    # Initialize conda
-    if [[ -n "${CONDA_EXE:-}" ]]; then
-        eval "$("${CONDA_EXE}" shell.bash hook)"
-        conda activate "${SYNC_CONDA_ENV:-pytorch-2.6}"
-    else
-        echo "Warning: CONDA_EXE not set, hoping conda is already active" >&2
-    fi
-
-    # Run with test lock file
+    # Run with test lock file (env.sh provides Python path)
     "$SCRIPT_DIR/run_daq_log_sync.sh" "$@"
 }
 
