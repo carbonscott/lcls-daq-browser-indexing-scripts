@@ -9,19 +9,24 @@ Usage:
     python ingest_daq_logs.py <log_files> [--db daq_logs.db]
 
 The script accepts file paths (not directories). Use shell glob patterns like *.log
-to ingest multiple files. Year, month, and hutch are auto-detected from file paths.
+to ingest multiple files. Year, month, and hutch are auto-detected from file paths
+when possible, and can be overridden with --year / --month / --hutch.
+
+For automated multi-source ingestion driven by per-hutch YAML configs, use
+``ingest_hutch.py`` instead — that is the entry point wired into the sync cron.
+This script's direct CLI is retained for ad-hoc re-ingestion of arbitrary files.
 
 Examples:
-    # Ingest all logs from December
-    python ingest_daq_logs.py daq_logs/tmo/12/*.log
+    # Ingest a directory of logs (shell expands *.log)
+    python ingest_daq_logs.py /path/to/logs/*.log
 
     # Ingest a single file
-    python ingest_daq_logs.py daq_logs/tmo/12/01_01:13:06_drp-srcf-cmp001:atm_alvium_ip2_0.log
+    python ingest_daq_logs.py /path/to/logs/01_01:13:06_drp-srcf-cmp001:atm_alvium_ip2_0.log
 
     # Specify custom database
-    python ingest_daq_logs.py daq_logs/tmo/12/*.log --db custom.db
+    python ingest_daq_logs.py /path/to/logs/*.log --db custom.db
 
-    # Override auto-detected metadata
+    # Override hutch/year/month when they can't be inferred from the path
     python ingest_daq_logs.py *.log --year 2024 --month 11 --hutch mfx
 """
 
@@ -269,6 +274,12 @@ def detect_hutch_from_path(path: str) -> Optional[str]:
     - /cds/home/opr/mfxopr/... -> mfx
     - daq_logs_cxi/... -> cxi
     - daq_logs/tmo/... -> tmo
+
+    Used only by the direct CLI (``ingest_daq_logs.py <files>``) as a
+    convenience when ``--hutch`` isn't passed. The cron path
+    (``ingest_hutch.py``) always supplies hutch/year/month explicitly
+    from the per-hutch YAML config, so these extractors are not on the
+    hot ingest path.
     """
     # Expand ~ and resolve to absolute path
     expanded_path = os.path.expanduser(path)
@@ -732,9 +743,18 @@ def file_already_ingested(conn: sqlite3.Connection, filename: str, hutch: str) -
     return cursor.fetchone() is not None
 
 
-def ingest_file(conn: sqlite3.Connection, file_path: str, month: int, year: int, hutch: str) -> tuple:
+def ingest_file(conn: sqlite3.Connection, file_path: str, month: int, year: int, hutch: str,
+                display_path: Optional[str] = None) -> tuple:
     """
     Ingest a single log file into the database.
+
+    Args:
+        file_path: Real filesystem path (used to open/read the file).
+        display_path: Optional provenance string stored in the `file_path`
+            column instead of the real filesystem path. Use this when
+            `file_path` points to an ephemeral staging directory (e.g. a
+            rsync temp dir) and you want the DB to record a stable source
+            reference like ``psdev:~mfxopr/2026/04/foo.log`` instead.
 
     Returns: (success: bool, error_count: int)
     """
@@ -783,7 +803,7 @@ def ingest_file(conn: sqlite3.Connection, file_path: str, month: int, year: int,
             header.get('testreldir'),
             header.get('submoduledir'),
             header.get('git_describe'),
-            file_path,
+            display_path if display_path is not None else file_path,
             file_size,
             line_count,
             len(errors) > 0,
@@ -838,22 +858,33 @@ def ingest_file(conn: sqlite3.Connection, file_path: str, month: int, year: int,
 def ingest_files(conn: sqlite3.Connection, file_paths: list,
                  year: int, month: int, hutch: str,
                  commit_interval: int = 100,
-                 progress_interval: int = 500) -> dict:
+                 progress_interval: int = 500,
+                 display_paths: Optional[list] = None) -> dict:
     """
     Ingest a list of log files into the database.
 
     Args:
         conn: Database connection
-        file_paths: List of file paths to ingest
+        file_paths: List of real filesystem paths to ingest (used to
+            open/read each file)
         year: Year for date calculation
         month: Month for date calculation
         hutch: Hutch name
         commit_interval: Commit every N files
         progress_interval: Print progress every N files (0 to disable)
+        display_paths: Optional parallel list of provenance strings stored
+            in the DB `file_path` column instead of the real filesystem
+            paths. Must be the same length as `file_paths` when provided.
 
     Returns:
         stats dict with files_processed, files_skipped, errors_found
     """
+    if display_paths is not None and len(display_paths) != len(file_paths):
+        raise ValueError(
+            f"display_paths length ({len(display_paths)}) does not match "
+            f"file_paths length ({len(file_paths)})"
+        )
+
     stats = {
         'files_processed': 0,
         'files_skipped': 0,
@@ -863,8 +894,11 @@ def ingest_files(conn: sqlite3.Connection, file_paths: list,
 
     print(f"Processing {len(file_paths)} files...")
 
-    for file_path in file_paths:
-        success, error_count = ingest_file(conn, file_path, month, year, hutch)
+    for idx, file_path in enumerate(file_paths):
+        display_path = display_paths[idx] if display_paths is not None else None
+        success, error_count = ingest_file(
+            conn, file_path, month, year, hutch, display_path=display_path
+        )
 
         if success:
             stats['files_processed'] += 1
@@ -899,20 +933,22 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-    # Ingest all logs from December (shell expands *.log)
-    python ingest_daq_logs.py daq_logs/tmo/12/*.log
+    # Ingest a directory of logs (shell expands *.log)
+    python ingest_daq_logs.py /path/to/logs/*.log
 
     # Ingest a single file
-    python ingest_daq_logs.py daq_logs/tmo/12/01_01:13:06_drp-srcf-cmp001:atm_alvium_ip2_0.log
+    python ingest_daq_logs.py /path/to/logs/01_01:13:06_drp-srcf-cmp001:atm_alvium_ip2_0.log
 
     # Specify custom database location
-    python ingest_daq_logs.py daq_logs/tmo/12/*.log --db custom.db
+    python ingest_daq_logs.py /path/to/logs/*.log --db custom.db
 
-    # Override auto-detected metadata
+    # Override hutch/year/month when they can't be inferred from the path
     python ingest_daq_logs.py *.log --year 2024 --month 11 --hutch mfx
 
     # Re-running is safe - skips already-ingested files
-    python ingest_daq_logs.py daq_logs/tmo/12/*.log
+    python ingest_daq_logs.py /path/to/logs/*.log
+
+For the cron-driven multi-source pipeline, use ``ingest_hutch.py`` instead.
 """
     )
 
