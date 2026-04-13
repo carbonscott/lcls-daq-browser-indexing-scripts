@@ -210,6 +210,29 @@ def resolve_template(template, year, month):
 # Source handlers
 # ---------------------------------------------------------------------------
 
+def _build_display_paths(source, files, year, month):
+    """Return a list of canonical provenance strings, one per file.
+
+    The real filesystem paths in `files` may point to an ephemeral rsync
+    temp dir (remote sources) or to a local scratch path; neither is
+    useful as a long-term reference once stored in the DB. This helper
+    maps each file to a stable provenance string:
+
+        remote: ``<host>:<path>/<basename>``   e.g. ``psdev:~mfxopr/2026/04/foo.log``
+        local:  ``<path>/<basename>``          e.g. ``/data/tmo/04/foo.log``
+
+    The resulting list is parallel to `files` and is passed to
+    ``ingest_files(..., display_paths=...)`` so the DB's ``file_path``
+    column records the source, not the staging location.
+    """
+    resolved_path = resolve_template(source["path"], year, month).rstrip("/")
+    if source["type"] == "remote":
+        prefix = f"{source['host']}:{resolved_path}"
+    else:
+        prefix = resolved_path
+    return [f"{prefix}/{os.path.basename(f)}" for f in files]
+
+
 def collect_local_files(source, year, month):
     """Collect *.log files from a local path.
 
@@ -324,6 +347,7 @@ def ingest_hutch(config_path, db_path, year, month,
                 if source_type == "local":
                     files = collect_local_files(source, year, month)
                     temp_dir = None
+                    display_paths = _build_display_paths(source, files, year, month)
                 else:
                     password_file = os.environ.get("PSDEV_PASSWORD_FILE")
                     files, temp_dir = collect_remote_files(
@@ -331,6 +355,7 @@ def ingest_hutch(config_path, db_path, year, month,
                     )
                     if temp_dir:
                         temp_dirs.append(temp_dir)
+                    display_paths = _build_display_paths(source, files, year, month)
 
                 if not files:
                     print(f"  No files to ingest from {source_name}")
@@ -340,6 +365,7 @@ def ingest_hutch(config_path, db_path, year, month,
                 result = ingest_files(
                     conn, files, year, month, hutch,
                     commit_interval=commit_interval,
+                    display_paths=display_paths,
                 )
                 stats["total_files_processed"] += result["files_processed"]
                 stats["total_files_skipped"] += result["files_skipped"]
